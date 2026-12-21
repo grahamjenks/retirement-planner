@@ -73,6 +73,16 @@ export function IncomeTooltip({ active, label, assumptions: a, rows }: IncomeToo
     })
   })
   row.people.forEach((py) => {
+    if (py.survivorPension > 0.5) {
+      lines.push({
+        key: `sv-${py.id}`,
+        name: `${py.name}: survivor's pension`,
+        color: DB_PENSION_COLOR,
+        value: py.survivorPension,
+      })
+    }
+  })
+  row.people.forEach((py) => {
     if (py.statePension > 0.5) {
       lines.push({
         key: `sp-${py.id}`,

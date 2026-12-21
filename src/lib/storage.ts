@@ -1,6 +1,7 @@
 import { defaultTaxSettings, type ReliefMethod, type TaxSettings } from './tax'
 import { alphaMemberContributionPct } from './pensionTax'
 import { pensionSourceId } from './types'
+import { DEFAULT_DB_SURVIVOR_PCT, DEFAULT_SURVIVOR_SPENDING_PCT } from './survivor'
 import type {
   Assumptions,
   DbScheme,
@@ -82,6 +83,7 @@ export function makePerson(overrides: Partial<Person> = {}): Person {
     salaryGrowthRate: 3.5,
     statePensionAge: 67,
     statePensionAnnual: 11500,
+    statePensionInherited: 0,
     pensionType: 'dc',
     pensionReliefMethod: 'netPay',
     unusedAnnualAllowance: 0,
@@ -107,6 +109,7 @@ function makeScheme(overrides: Partial<DbScheme> = {}): DbScheme {
     normalPensionAge: 65,
     followsStatePensionAge: false,
     lumpSum: 0,
+    survivorPensionPct: DEFAULT_DB_SURVIVOR_PCT,
     ...overrides,
   }
 }
@@ -173,6 +176,9 @@ function coerceScheme(raw: unknown, index: number): DbScheme {
     normalPensionAge: age(d.normalPensionAge, base.normalPensionAge),
     followsStatePensionAge: d.followsStatePensionAge === true,
     lumpSum: num(d.lumpSum, base.lumpSum),
+    // Saved before survivors were modelled: assume the public-sector norm,
+    // which is what Nuvos and alpha — the schemes this was built around — pay.
+    survivorPensionPct: clamp(num(d.survivorPensionPct, base.survivorPensionPct), 0, 100),
   }
 }
 
@@ -316,6 +322,7 @@ function buildDefaults(): Assumptions {
     retirementAnnualExtras: 5200,
     spendingChanges: [],
     oneOffEvents: [],
+    survivorSpendingPct: DEFAULT_SURVIVOR_SPENDING_PCT,
   }
 }
 
@@ -336,6 +343,7 @@ function coercePerson(raw: unknown, index: number): Person {
     salaryGrowthRate: rate(p.salaryGrowthRate, base.salaryGrowthRate),
     statePensionAge: age(p.statePensionAge, base.statePensionAge),
     statePensionAnnual: num(p.statePensionAnnual, base.statePensionAnnual),
+    statePensionInherited: Math.max(0, num(p.statePensionInherited, base.statePensionInherited)),
     pensionType: (p.pensionType === 'db' ? 'db' : 'dc') as PensionType,
     pensionReliefMethod: RELIEF_METHODS.includes(p.pensionReliefMethod as ReliefMethod)
       ? (p.pensionReliefMethod as ReliefMethod)
@@ -659,6 +667,11 @@ export function coerceAssumptions(raw: unknown): Assumptions {
               validOneOffTargets.has(e.targetId) ? e : { ...e, targetId: oneOffTargets[0] },
             )
         : [],
+    survivorSpendingPct: clamp(
+      num(parsed.survivorSpendingPct, fallback.survivorSpendingPct),
+      0,
+      200,
+    ),
   }
 }
 

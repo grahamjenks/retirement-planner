@@ -57,6 +57,29 @@ All three run in CI on every push and pull request.
   balance, which assumes no gain rather than taxing a guess.
 - **Spending is shared**, switching from working-age living costs to retirement
   spending once everyone has retired, with optional step-changes at set ages.
+- **A couple is planned for the years after one of them has gone.** Each
+  person is alive up to the age entered as their life expectancy and gone from
+  the year after, if the other outlives them. From then on:
+  - their salary, state pension and salary-based pensions stop, and so do
+    their contributions;
+  - household spending falls to a share of what the two of you spent — 70% by
+    default, from the PLSA's Retirement Living Standards, where one person
+    needs about 70% of a couple at the moderate and comfortable levels. It
+    applies to working and retirement spending and to step-changes, but not
+    the mortgage;
+  - each salary-based scheme pays the survivor its survivor's share of what the
+    member had built up, for life — 37.5% by default, as in Nuvos and alpha —
+    whether or not the member had started drawing it. A lump sum not yet paid
+    is not paid at all;
+  - any state pension the survivor inherits (usually nothing under the new
+    State Pension) is added to theirs from their own State Pension Age;
+  - their pots and DC pension pass to the survivor and can be drawn at once,
+    whatever the access age. An inherited pension is tax-free if the death
+    came before 75, and otherwise taxed in full as the survivor's income. A
+    general investment account is rebased to its value at death, since there
+    is no capital gains tax on death.
+
+  A one-person plan simply ends at that person's life expectancy.
 - **One-off events** are lump sums that happen in a single year — an inheritance
   arriving, a gift given away, or a payment into a pension. Each one names an
   age, an amount and where it lands: a savings pot, or someone's DC pension,
@@ -150,9 +173,10 @@ on a sale is charged, not the income the holdings throw off along the way.
 Capital losses are not carried against gains either — a pot worth less than it
 cost simply realises nothing.
 
-Survivor benefits, and any change in spending after a first death. Life
-expectancy differs per person, but spending continues at the full rate for the
-whole projection.
+Death in service: lump-sum death grants, life insurance, and the enhanced
+survivor's pension some schemes pay when a member dies while still working.
+Children's pensions. A death is fixed at each person's life expectancy rather
+than drawn at random.
 
 ## Data & privacy
 

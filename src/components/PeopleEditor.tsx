@@ -41,6 +41,7 @@ export function PeopleEditor({ people, inflationRate, tax, onChange }: PeopleEdi
           inflationRate={inflationRate}
           tax={tax}
           canRemove={people.length > 1 && i > 0}
+          hasPartner={people.length > 1}
           defaultOpen={i === 0}
           onChange={(patch) => update(person.id, patch)}
           onRemove={() => remove(person.id)}
@@ -67,6 +68,8 @@ interface PersonCardProps {
   inflationRate: number
   tax: TaxSettings
   canRemove: boolean
+  /** Survivor benefits only mean something when someone is left to get them. */
+  hasPartner: boolean
   defaultOpen: boolean
   onChange: (patch: Partial<Person>) => void
   onRemove: () => void
@@ -78,6 +81,7 @@ function PersonCard({
   inflationRate,
   tax,
   canRemove,
+  hasPartner,
   defaultOpen,
   onChange,
   onRemove,
@@ -303,6 +307,7 @@ function PersonCard({
               key={scheme.id}
               scheme={scheme}
               person={person}
+              hasPartner={hasPartner}
               onChange={(patch) => updateScheme(scheme.id, patch)}
               onRemove={() =>
                 onChange({ dbSchemes: person.dbSchemes.filter((s) => s.id !== scheme.id) })
@@ -467,6 +472,18 @@ function PersonCard({
           prefix="£"
           step={100}
         />
+        {hasPartner && (
+          <div className="col-span-2">
+            <NumberField
+              label="State pension a partner would inherit"
+              value={person.statePensionInherited}
+              onChange={(v) => onChange({ statePensionInherited: v })}
+              prefix="£"
+              step={100}
+              hint="Per year, on top of their own. The new State Pension mostly stops at death, so leave this at 0 unless the Pension Service has confirmed an inherited amount."
+            />
+          </div>
+        )}
       </div>
       </>
       )}
@@ -549,11 +566,12 @@ function UnusedAllowanceField({
 interface SchemeCardProps {
   scheme: DbScheme
   person: Person
+  hasPartner: boolean
   onChange: (patch: Partial<DbScheme>) => void
   onRemove: () => void
 }
 
-function SchemeCard({ scheme, person, onChange, onRemove }: SchemeCardProps) {
+function SchemeCard({ scheme, person, hasPartner, onChange, onRemove }: SchemeCardProps) {
   const payAge = scheme.followsStatePensionAge ? person.statePensionAge : scheme.normalPensionAge
   const accrualThisYear = scheme.accruing
     ? person.currentAnnualIncome * (scheme.accrualRatePct / 100)
@@ -656,6 +674,22 @@ function SchemeCard({ scheme, person, onChange, onRemove }: SchemeCardProps) {
           hint="Leave at 0 if none is taken."
         />
       </div>
+
+      {hasPartner && (
+        <div className="mt-2">
+          <NumberField
+            label="Survivor's pension"
+            value={scheme.survivorPensionPct}
+            onChange={(v) => onChange({ survivorPensionPct: v })}
+            suffix="%"
+            step={0.5}
+            max={100}
+            hint={`Share paid to a surviving partner for life: ${formatCurrency(
+              (scheme.accruedAnnualPension * scheme.survivorPensionPct) / 100,
+            )}/yr on what is built up so far. 37.5% for Nuvos and alpha.`}
+          />
+        </div>
+      )}
     </div>
   )
 }

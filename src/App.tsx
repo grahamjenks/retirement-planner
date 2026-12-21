@@ -138,6 +138,7 @@ function App() {
 
   const mortgagePaidOffYear = new Date().getFullYear() + mortgageYearsRemaining(a)
   const retirementRow = rows.find((r) => r.householdRetired) ?? null
+  const firstDeathRow = rows.find((r) => r.people.some((p) => !p.alive)) ?? null
   const potAtRetirement = retirementRow?.totalPot ?? 0
   const lockedAtRetirement = retirementRow?.lockedBalance ?? 0
 
@@ -718,6 +719,40 @@ function App() {
                 )}
               </p>
             </div>
+
+            {a.people.length > 1 && (
+              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-600">
+                <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  After the first death
+                  {firstDeathRow && (
+                    <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
+                      — from {firstDeathRow.year}
+                    </span>
+                  )}
+                </p>
+                <NumberField
+                  label="Spending for one, as a share of two"
+                  value={a.survivorSpendingPct}
+                  onChange={(v) => update('survivorSpendingPct', v)}
+                  suffix="%"
+                  step={5}
+                  max={200}
+                  hint="Applies to whichever figure is in force, and to spending changes. The mortgage carries on in full. The PLSA's Retirement Living Standards put one person at about 70% of a couple."
+                />
+                <p className="mt-2 rounded-md bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                  {firstDeathRow ? (
+                    <>
+                      Each of you is modelled to die after the age you entered as life
+                      expectancy. From <strong>{firstDeathRow.year}</strong>, their salary and
+                      state pension stop, their pots pass to the survivor, and any
+                      salary-based scheme pays its survivor&apos;s pension.
+                    </>
+                  ) : (
+                    <>You share the same final year, so the plan never has one of you alone.</>
+                  )}
+                </p>
+              </div>
+            )}
           </InputSection>
 
           <InputSection

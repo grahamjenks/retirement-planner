@@ -110,6 +110,13 @@ export interface DbScheme {
   followsStatePensionAge: boolean
   /** One-off tax-free lump sum paid when the pension starts. */
   lumpSum: number
+  /**
+   * Share of this pension paid on to a surviving partner for the rest of
+   * their life, once the member has died. Nuvos and alpha both pay 37.5%;
+   * many private-sector schemes pay 50%. 0 for a pension that dies with its
+   * member.
+   */
+  survivorPensionPct: number
 }
 
 export interface Person {
@@ -131,6 +138,14 @@ export interface Person {
 
   statePensionAge: number
   statePensionAnnual: number
+  /**
+   * State pension the surviving partner inherits from this person, a year, on
+   * top of their own. The new State Pension mostly dies with its holder, so
+   * this is 0 unless an inherited additional State Pension or protected
+   * payment has been confirmed. Paid to the survivor once they reach their
+   * own State Pension Age.
+   */
+  statePensionInherited: number
 
   pensionType: PensionType
 
@@ -294,6 +309,14 @@ export interface Assumptions {
   /** One-off lump sums in or out of a pot, e.g. an inheritance or a gift. */
   oneOffEvents: OneOffEvent[]
 
+  /**
+   * Household spending once one of two people has died, as a share of what
+   * the two of them spent. Applies to working-age and retirement spending
+   * alike, and to any step-changes; the mortgage is unaffected. The PLSA
+   * Retirement Living Standards put one person at about 70% of a couple.
+   */
+  survivorSpendingPct: number
+
 }
 
 /** One person's position in a given projection year. */
@@ -301,6 +324,12 @@ export interface PersonYear {
   id: string
   name: string
   age: number
+  /**
+   * False from the year after this person's life expectancy, in a household
+   * where someone outlives them. A one-person plan never marks its only
+   * person dead: the projection simply ends.
+   */
+  alive: boolean
   retired: boolean
   /** Gross pay this year. */
   salary: number
@@ -314,9 +343,17 @@ export interface PersonYear {
   pensionWithdrawal: number
   /** DB only: per-scheme position this year. */
   dbSchemes: { id: string; name: string; accrued: number; income: number }[]
-  /** DB only: total pension being paid this year. */
+  /**
+   * Total salary-based pension being paid this year: this person's own
+   * schemes, plus any survivor's pension from a partner who has died.
+   */
   dbIncome: number
+  /** The survivor's-pension share of `dbIncome`, from a partner's schemes. */
+  survivorPension: number
+  /** Own state pension plus any inherited from a partner who has died. */
   statePension: number
+  /** The inherited share of `statePension`. */
+  inheritedStatePension: number
   /** Income tax due on this person's pension income this year. */
   taxPaid: number
   /** Gross DC withdrawal that was taxable (the non tax-free share). */
