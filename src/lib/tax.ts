@@ -40,6 +40,23 @@ export interface TaxSettings {
   cgtBasicRatePct: number
   /** CGT rate on gains above it (24%). */
   cgtHigherRatePct: number
+  /**
+   * Pension saving each person can make in a year before a charge claws the
+   * tax relief back — the UK annual allowance, £60,000 since April 2023.
+   */
+  annualAllowance: number
+  /**
+   * The taper only applies to someone whose threshold income (roughly, taxable
+   * income after their own relief-at-source contributions) is over this.
+   */
+  aaTaperThresholdIncome: number
+  /**
+   * Above this adjusted income (income plus employer pension contributions),
+   * the allowance falls by £1 for every £2.
+   */
+  aaTaperAdjustedIncome: number
+  /** The floor the taper stops at. */
+  aaMinimumAllowance: number
 }
 
 export const defaultTaxSettings: TaxSettings = {
@@ -56,6 +73,10 @@ export const defaultTaxSettings: TaxSettings = {
   cgtAnnualExempt: 3000,
   cgtBasicRatePct: 18,
   cgtHigherRatePct: 24,
+  annualAllowance: 60000,
+  aaTaperThresholdIncome: 200000,
+  aaTaperAdjustedIncome: 260000,
+  aaMinimumAllowance: 10000,
 }
 
 /** Personal allowance after the £1-for-every-£2 taper above the threshold. */
@@ -67,7 +88,11 @@ export function allowanceFor(income: number, t: TaxSettings): number {
 /** Income tax due on a total income, in today's money. */
 export function incomeTax(income: number, t: TaxSettings): number {
   if (!t.enabled || income <= 0) return 0
-  const taxable = Math.max(0, income - allowanceFor(income, t))
+  return taxOnBands(Math.max(0, income - allowanceFor(income, t)), t)
+}
+
+/** Tax on income that is already past the personal allowance. */
+export function taxOnBands(taxable: number, t: TaxSettings): number {
   let tax = 0
   const basic = Math.min(taxable, t.basicBandWidth)
   tax += basic * (t.basicRatePct / 100)
@@ -235,37 +260,75 @@ export function nationalInsurance(gross: number): number {
   return main * (NI_MAIN_RATE / 100) + upper * (NI_UPPER_RATE / 100)
 }
 
+/**
+ * How a workplace pension takes its contributions, which decides where the
+ * tax relief turns up.
+ *
+ * - `netPay`: taken from pay before income tax, so relief is immediate at the
+ *   member's top rate. NI is still charged on the full salary. Most public
+ *   sector schemes (alpha, NHS, teachers') and many workplace pots run this way.
+ * - `salarySacrifice`: pay is cut and the employer pays in instead, so neither
+ *   income tax nor NI is charged on it.
+ * - `reliefAtSource`: taken from pay *after* tax. The member pays 80% and the
+ *   provider claims the basic-rate 20% back from HMRC; a higher-rate taxpayer
+ *   claims the rest through self assessment, by widening their basic-rate band.
+ */
+export type ReliefMethod = 'netPay' | 'salarySacrifice' | 'reliefAtSource'
+
 export interface TakeHomeEstimate {
   gross: number
+  /** What the contribution costs out of pay: the whole of it, or 80% at source. */
   pensionContribution: number
+  /** What lands in the pension, relief included. */
+  pensionContributionGross: number
   incomeTax: number
   nationalInsurance: number
   takeHome: number
 }
 
 /**
- * Estimated pay reaching the bank. Pension contributions come out first — a
- * net-pay or salary-sacrifice arrangement, which is how workplace schemes
- * normally run — so income tax and NI are charged on what is left.
+ * Estimated pay reaching the bank, the way a payslip shows it.
  *
- * With tax modelling switched off, only the pension contribution is deducted,
- * so the one switch keeps one meaning: model UK deductions, or don't.
+ * `pensionContributionPct` is always the gross share of salary going into the
+ * pension, so the pot fills the same whichever way it is paid; what changes is
+ * what it costs and which deductions it escapes. Relief at source beyond the
+ * basic rate is claimed back after the tax year, so it is not on the payslip
+ * and not in this figure — see `rasHigherRateRelief`.
+ *
+ * With tax modelling switched off, the whole contribution is deducted and
+ * nothing else, so the one switch keeps one meaning: model UK deductions, or
+ * don't.
  */
 export function estimateTakeHome(
   gross: number,
   pensionContributionPct: number,
   t: TaxSettings,
+  method: ReliefMethod = 'salarySacrifice',
 ): TakeHomeEstimate {
   const g = Math.max(0, gross)
-  const pensionContribution = g * (Math.max(0, pensionContributionPct) / 100)
-  const afterPension = g - pensionContribution
-  const tax = t.enabled ? incomeTax(afterPension, t) : 0
-  const ni = t.enabled ? nationalInsurance(afterPension) : 0
+  const contributionGross = g * (Math.max(0, pensionContributionPct) / 100)
+  if (!t.enabled) {
+    return {
+      gross: g,
+      pensionContribution: contributionGross,
+      pensionContributionGross: contributionGross,
+      incomeTax: 0,
+      nationalInsurance: 0,
+      takeHome: Math.max(0, g - contributionGross),
+    }
+  }
+  const beforeTax = method === 'reliefAtSource' ? 0 : contributionGross
+  const beforeNi = method === 'salarySacrifice' ? contributionGross : 0
+  const paidFromNet =
+    method === 'reliefAtSource' ? contributionGross * (1 - t.basicRatePct / 100) : 0
+  const tax = incomeTax(g - beforeTax, t)
+  const ni = nationalInsurance(g - beforeNi)
   return {
     gross: g,
-    pensionContribution,
+    pensionContribution: beforeTax + paidFromNet,
+    pensionContributionGross: contributionGross,
     incomeTax: tax,
     nationalInsurance: ni,
-    takeHome: Math.max(0, afterPension - tax - ni),
+    takeHome: Math.max(0, g - beforeTax - paidFromNet - tax - ni),
   }
 }

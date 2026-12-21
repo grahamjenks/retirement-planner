@@ -49,6 +49,18 @@ export function IncomeTooltip({ active, label, assumptions: a, rows }: IncomeToo
     }
   })
   row.people.forEach((py) => {
+    // Relief at source above the basic rate comes back after the tax year,
+    // not through pay, so it is its own line beside the salary it relieved.
+    if (py.pensionReliefReclaimed > 0.5) {
+      lines.push({
+        key: `rr-${py.id}`,
+        name: `${py.name}: pension relief claimed back`,
+        color: SALARY_COLOR,
+        value: py.pensionReliefReclaimed,
+      })
+    }
+  })
+  row.people.forEach((py) => {
     py.dbSchemes.forEach((sch) => {
       if (sch.income > 0.5) {
         lines.push({
@@ -166,6 +178,14 @@ export function IncomeTooltip({ active, label, assumptions: a, rows }: IncomeToo
                   </tr>
                 )
               })}
+          {row.annualAllowanceCharge > 0.5 && (
+            <tr>
+              <td className="pr-3 pl-3 text-[11px] text-slate-400" colSpan={2}>
+                of which {formatCurrency(row.annualAllowanceCharge)} is the pension annual
+                allowance charge
+              </td>
+            </tr>
+          )}
           <tr>
             <td className="pr-3 font-semibold text-slate-700 dark:text-slate-200">After tax</td>
             <td className="text-right font-bold tabular-nums text-slate-900 dark:text-slate-50">

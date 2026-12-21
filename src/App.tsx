@@ -840,6 +840,40 @@ function App() {
               step={1000}
               hint="UK Lump Sum Allowance is £268,275. Beyond it, drawdown is fully taxable."
             />
+            <div className="grid grid-cols-2 gap-3">
+              <NumberField
+                label="Pension annual allowance"
+                value={a.tax.annualAllowance}
+                onChange={(v) => update('tax', { ...a.tax, annualAllowance: v })}
+                prefix="£"
+                step={1000}
+                hint="£60,000. Saving above it is charged at your top rate."
+              />
+              <NumberField
+                label="Tapered allowance floor"
+                value={a.tax.aaMinimumAllowance}
+                onChange={(v) => update('tax', { ...a.tax, aaMinimumAllowance: v })}
+                prefix="£"
+                step={1000}
+                hint="£10,000."
+              />
+              <NumberField
+                label="Taper: threshold income"
+                value={a.tax.aaTaperThresholdIncome}
+                onChange={(v) => update('tax', { ...a.tax, aaTaperThresholdIncome: v })}
+                prefix="£"
+                step={1000}
+                hint="£200,000."
+              />
+              <NumberField
+                label="Taper: adjusted income"
+                value={a.tax.aaTaperAdjustedIncome}
+                onChange={(v) => update('tax', { ...a.tax, aaTaperAdjustedIncome: v })}
+                prefix="£"
+                step={1000}
+                hint="£260,000. £1 off the allowance for every £2 over."
+              />
+            </div>
             <p className="text-xs text-slate-400">
               Rates are England, Wales and Northern Ireland. Scottish rates differ. The tax-free
               share is modelled as {a.tax.pensionTaxFreePct}% of each withdrawal, not a single

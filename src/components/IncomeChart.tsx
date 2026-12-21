@@ -57,7 +57,8 @@ function IncomeChartBase({ assumptions: a, rows, drawdownYear, compare }: Income
     }
     a.people.forEach((person) => {
       const py = r.people.find((x) => x.id === person.id)
-      point[`salary_${person.id}`] = py?.takeHome ?? 0
+      // Relief claimed back after the tax year is pay in all but timing.
+      point[`salary_${person.id}`] = (py?.takeHome ?? 0) + (py?.pensionReliefReclaimed ?? 0)
       if (person.pensionType === 'dc') {
         point[`draw_pension_${person.id}`] = py?.pensionWithdrawal ?? 0
       }
@@ -76,7 +77,7 @@ function IncomeChartBase({ assumptions: a, rows, drawdownYear, compare }: Income
         other.dbIncomeTotal +
         other.statePensionTotal +
         other.shortfall +
-        other.people.reduce((sum, py) => sum + py.takeHome + py.pensionWithdrawal, 0) +
+        other.people.reduce((sum, py) => sum + py.takeHome + py.pensionReliefReclaimed + py.pensionWithdrawal, 0) +
         other.potWithdrawals.reduce((sum, w) => sum + w, 0)
     }
     return point

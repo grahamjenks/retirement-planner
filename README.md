@@ -91,15 +91,59 @@ Rates and bands are editable under **Income tax**, and the whole thing can be
 switched off.
 
 Salaries are held as take-home pay. If you haven't entered your own figure,
-it's estimated from gross by taking off pension contributions first, then
-income tax and National Insurance — the sidebar shows the working. Enter the
-number from your payslip to override it.
+it's estimated from gross the way a payslip would show it — the sidebar shows
+the working. Enter the number from your payslip to override it.
+
+### Pension tax relief
+
+Each person says how their workplace scheme takes their own contribution,
+which decides where the relief turns up:
+
+- **Net pay** (the default, and how alpha, NHS and teachers' schemes work):
+  taken before income tax, so the relief is immediate. NI is still charged on
+  it.
+- **Salary sacrifice**: pay is cut and the employer pays in instead, so
+  neither income tax nor NI is charged on it.
+- **Relief at source**: paid from taxed pay. You pay 80%, the provider adds
+  the other 20%, and a higher-rate taxpayer claims the rest back through self
+  assessment. That refund is counted as income in the year, beside the pay it
+  relieved.
+
+The contribution percentage is always the gross amount going in, so the pot
+fills the same whichever way it is paid; only what it costs changes.
+
+A salary-based scheme's member contribution (alpha: 4.6% to 8.05% by salary)
+comes out of pay while any scheme is still building up. It buys nothing
+extra — the pension is set by the accrual rate — but it is money the household
+doesn't get to spend.
+
+A SIPP is relief at source too. Relief is only given on personal contributions
+up to that year's earnings, or £3,600 gross if that is more, so someone with
+no salary paying £8,000 in sees £720 of relief, not £2,000. What the household
+pays is what counts as spent; a LISA bonus or SIPP relief lands without being
+paid for.
+
+### Annual allowance
+
+Every year, each person's pension saving is tested against the £60,000 annual
+allowance: money landing in DC pots and SIPPs (employer money and relief
+included), one-off payments into a pension, and sixteen times any new DB
+pension. The allowance tapers by £1 for every £2 of adjusted income over
+£260,000 for anyone with threshold income over £200,000, down to £10,000.
+
+Unused allowance carries forward for three years and is used oldest first.
+The plan tracks that across its own years; for the years before it starts,
+enter what you have left as one figure and it is treated as expiring after the
+plan's third year. Saving above what is available is charged at the person's
+top rate of income tax, as part of that year's tax.
 
 ## Not modelled
 
-Tax relief and the annual allowance on money paid into a pension: a one-off
-payment lands at face value, so enter the gross figure if you want relief
-counted, and check the £60,000 allowance yourself.
+Relief on one-off payments into a pension: they land at face value, so enter
+the gross figure if you want relief counted. They do count against the annual
+allowance. Also left out: the £10,000 money purchase annual allowance after
+drawing taxable money from a pot, scheme pays, the top-up for low earners in
+net pay schemes, and NI on salary sacrifice above £2,000 from April 2029.
 
 Dividend and interest tax inside a general investment account: only the gain
 on a sale is charged, not the income the holdings throw off along the way.
@@ -108,8 +152,7 @@ cost simply realises nothing.
 
 Survivor benefits, and any change in spending after a first death. Life
 expectancy differs per person, but spending continues at the full rate for the
-whole projection. Contributions to a salary-based scheme aren't deducted from
-take-home pay.
+whole projection.
 
 ## Data & privacy
 
