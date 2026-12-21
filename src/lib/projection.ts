@@ -1,4 +1,13 @@
 import {
+  annualAllowanceCharge,
+  applyAnnualAllowance,
+  DB_INPUT_FACTOR,
+  rasHigherRateRelief,
+  reliefLimit,
+  taperedAnnualAllowance,
+} from './pensionTax'
+import type { CarryForward } from './pensionTax'
+import {
   capitalGainsTax,
   estimateTakeHome,
   gainOnDisposal,
@@ -26,12 +35,15 @@ import type {
 export const MAX_PROJECTION_YEARS = 120
 
 /**
- * The share of salary this person pays into a pension, as far as the model
- * accounts for it. Salary-based schemes take contributions too, but they are
- * not modelled here, so nothing is assumed for them.
+ * The share of salary this person pays into a pension themselves, gross. For
+ * a pot that is their own contribution; for a salary-based scheme it is the
+ * member contribution, charged only while a scheme is still building up.
  */
 export function contributionPctFor(person: Person): number {
-  return person.pensionType === 'dc' ? Math.max(0, person.employeePensionPct) : 0
+  if (person.pensionType === 'dc') return Math.max(0, person.employeePensionPct)
+  return person.dbSchemes.some((s) => s.accruing)
+    ? Math.max(0, person.dbMemberContributionPct)
+    : 0
 }
 
 /**
@@ -41,12 +53,17 @@ export function contributionPctFor(person: Person): number {
  */
 export function takeHomeBase(person: Person, tax: TaxSettings): number {
   if (person.takeHomePay > 0) return person.takeHomePay
-  return estimateTakeHome(person.currentAnnualIncome, contributionPctFor(person), tax).takeHome
+  return takeHomeEstimateFor(person, tax).takeHome
 }
 
 /** The full estimate, for showing the working in the UI. */
 export function takeHomeEstimateFor(person: Person, tax: TaxSettings): TakeHomeEstimate {
-  return estimateTakeHome(person.currentAnnualIncome, contributionPctFor(person), tax)
+  return estimateTakeHome(
+    person.currentAnnualIncome,
+    contributionPctFor(person),
+    tax,
+    person.pensionReliefMethod,
+  )
 }
 
 /** The age a defined-benefit tranche starts paying. alpha tracks the SPA. */
@@ -136,19 +153,43 @@ export function contributionAmountAt(pot: SavingsPot, ownerAge: number): number 
 }
 
 /**
- * The amount landing in a pot this year, including any government bonus or
- * tax relief (a LISA's 25% top-up on the first £4,000, a SIPP's relief).
+ * What the owner pays into a pot this year out of their own money, before any
+ * bonus or relief — nothing once contributions have stopped.
  */
-export function potContributionAt(
+export function potPaymentAt(
   pot: SavingsPot,
   ownerAge: number,
   ownerRetired: boolean,
   ownerRetirementAge: number,
 ): number {
   if (ownerRetired || ownerAge >= effectiveContributionEndAge(pot, ownerRetirementAge)) return 0
-  const contribution = contributionAmountAt(pot, ownerAge)
-  const bonusable = Math.min(contribution, Math.max(0, pot.bonusCapAnnual))
-  return contribution + bonusable * (Math.max(0, pot.bonusRatePct) / 100)
+  return contributionAmountAt(pot, ownerAge)
+}
+
+/**
+ * The amount landing in a pot this year, including any government bonus or
+ * tax relief (a LISA's 25% top-up on the first £4,000, a SIPP's relief).
+ *
+ * A pension pot's relief is also limited by `reliefRoomGross`: relief is only
+ * given on personal contributions up to the owner's earnings, or £3,600 gross
+ * if that is more. What is paid in beyond that still lands, just without
+ * relief. Leave it out where the owner's earnings are not to hand.
+ */
+export function potContributionAt(
+  pot: SavingsPot,
+  ownerAge: number,
+  ownerRetired: boolean,
+  ownerRetirementAge: number,
+  reliefRoomGross = Number.POSITIVE_INFINITY,
+): number {
+  const contribution = potPaymentAt(pot, ownerAge, ownerRetired, ownerRetirementAge)
+  const rate = Math.max(0, pot.bonusRatePct) / 100
+  let bonusable = Math.min(contribution, Math.max(0, pot.bonusCapAnnual))
+  if (pot.kind === 'pension') {
+    // The room is gross; what is paid is net of the relief that grosses it up.
+    bonusable = Math.min(bonusable, Math.max(0, reliefRoomGross) / (1 + rate))
+  }
+  return contribution + bonusable * rate
 }
 
 /**
@@ -312,6 +353,12 @@ export function simulate(
   const lumpSumPaid = new Set<string>()
   // Tax-free pension cash is capped over a lifetime, so it carries across years.
   const taxFreeUsed = new Map<string, number>(a.people.map((p) => [p.id, 0]))
+  // Unused annual allowance, oldest year first. What was left over before the
+  // plan starts is one figure with no years attached, so it is treated as the
+  // newest — usable for the plan's first three years, then gone.
+  const carryForward = new Map<string, CarryForward>(
+    a.people.map((p) => [p.id, [0, 0, Math.max(0, p.unusedAnnualAllowance)]]),
+  )
 
   for (let t = 0; t <= horizon; t++) {
     const anchorAge = a.people[0].currentAge + t
@@ -343,6 +390,7 @@ export function simulate(
 
     // --- Income and contributions for each person ---
     const peopleYears: PersonYear[] = []
+    const pensionYear = new Map<string, PensionYearState>()
     let salaryTotal = 0
     let grossSalaryTotal = 0
     let statePensionTotal = 0
@@ -364,6 +412,26 @@ export function simulate(
       grossSalaryTotal += salary
       salaryTotal += takeHome
 
+      // The member's own workplace contribution, gross, and which deductions
+      // it escapes. Relief at source is paid from taxed pay, so the salary
+      // stays fully taxable and the relief arrives another way.
+      const method = person.pensionReliefMethod
+      const memberContribution = salary * (contributionPctFor(person) / 100)
+      const sacrificed = method === 'salarySacrifice' ? memberContribution : 0
+      const personalContribution = method === 'salarySacrifice' ? 0 : memberContribution
+      const state: PensionYearState = {
+        taxableSalary: method === 'reliefAtSource' ? salary : salary - memberContribution,
+        sacrificed,
+        rasGross: method === 'reliefAtSource' ? memberContribution : 0,
+        // Relief on personal contributions stops at earnings (or £3,600).
+        // Sacrificed pay is not earnings, and the workplace contribution
+        // uses up its share of the limit before any SIPP does.
+        reliefRoom: Math.max(0, reliefLimit(salary - sacrificed) - personalContribution),
+        input: 0,
+        employerInput: 0,
+      }
+      pensionYear.set(person.id, state)
+
       const statePension =
         age >= person.statePensionAge ? Math.max(0, person.statePensionAnnual) : 0
       statePensionTotal += statePension
@@ -376,6 +444,8 @@ export function simulate(
           realRate(person.pensionGrowthRate, a.inflationRate) + (returnShocks?.[t] ?? 0),
         )
         pensionContribution = retired ? 0 : annualPensionContribution(person, salary)
+        state.input += pensionContribution
+        state.employerInput += salary * (Math.max(0, person.employerPensionPct) / 100)
         pensionPots.set(
           person.id,
           (pensionPots.get(person.id) ?? 0) * (1 + realGrowth) + pensionContribution,
@@ -386,13 +456,13 @@ export function simulate(
       let dbIncome = 0
       const schemeYears: PersonYear['dbSchemes'] = []
       if (person.pensionType === 'db') {
+        let newPension = 0
         for (const scheme of person.dbSchemes) {
           const key = `${person.id}:${scheme.id}`
           if (scheme.accruing && !retired) {
-            dbAccrued.set(
-              key,
-              (dbAccrued.get(key) ?? 0) + salary * (Math.max(0, scheme.accrualRatePct) / 100),
-            )
+            const accrual = salary * (Math.max(0, scheme.accrualRatePct) / 100)
+            newPension += accrual
+            dbAccrued.set(key, (dbAccrued.get(key) ?? 0) + accrual)
           }
           const accrued = dbAccrued.get(key) ?? 0
           let income = 0
@@ -410,6 +480,12 @@ export function simulate(
           dbIncome += income
           schemeYears.push({ id: scheme.id, name: scheme.name, accrued, income })
         }
+        // Saving in a salary-based scheme is the value of the extra pension
+        // promised. Whatever of that the member did not pay for themselves is
+        // the employer's contribution, which is what adjusted income adds.
+        const dbInput = newPension * DB_INPUT_FACTOR
+        state.input += dbInput
+        state.employerInput += Math.max(0, dbInput - memberContribution)
       }
       dbIncomeTotal += dbIncome
 
@@ -428,14 +504,44 @@ export function simulate(
         statePension,
         taxPaid: 0,
         taxablePensionWithdrawal: 0,
+        pensionInput: 0,
+        annualAllowance: 0,
+        annualAllowanceCharge: 0,
+        pensionReliefReclaimed: 0,
       })
     }
 
     // --- Pot contributions ---
+    // What the household pays in, and what lands once any bonus or relief is
+    // added. Only the first leaves the budget.
+    const potPayments = a.pots.map((pot, i) => {
+      const owner = potOwner(a, pot)
+      const retireAt = retirementAges.get(owner.id) ?? owner.retirementAge
+      return potPaymentAt(pot, potOwnerAges[i], potOwnerAges[i] >= retireAt, retireAt)
+    })
     const potContributions = a.pots.map((pot, i) => {
       const owner = potOwner(a, pot)
       const retireAt = retirementAges.get(owner.id) ?? owner.retirementAge
-      return potContributionAt(pot, potOwnerAges[i], potOwnerAges[i] >= retireAt, retireAt)
+      const state = pensionYear.get(owner.id)
+      if (pot.kind !== 'pension' || !state) {
+        return potContributionAt(pot, potOwnerAges[i], potOwnerAges[i] >= retireAt, retireAt)
+      }
+      // A SIPP is relief at source: what is relieved is grossed up, uses up
+      // the owner's relief limit, and widens their basic-rate band.
+      const landed = potContributionAt(
+        pot,
+        potOwnerAges[i],
+        potOwnerAges[i] >= retireAt,
+        retireAt,
+        state.reliefRoom,
+      )
+      const relief = landed - potPayments[i]
+      const rate = Math.max(0, pot.bonusRatePct) / 100
+      const relievedGross = rate > 0 ? relief + relief / rate : 0
+      state.reliefRoom = Math.max(0, state.reliefRoom - relievedGross)
+      state.rasGross += relievedGross
+      state.input += landed
+      return landed
     })
     // Snapshot before growth so the table can reconcile:
     // start + interest + contributions - withdrawals = end.
@@ -498,6 +604,10 @@ export function simulate(
       const pensionPersonId = personIdFromSource(targetId)
       if (pensionPersonId !== null) {
         if (!dcPersonIds.has(pensionPersonId)) return
+        // Money paid into a pension counts against the annual allowance
+        // however it arrives.
+        const state = pensionYear.get(pensionPersonId)
+        if (state && amount > 0) state.input += amount
         const current = pensionPots.get(pensionPersonId) ?? 0
         pensionPots.set(
           pensionPersonId,
@@ -517,6 +627,10 @@ export function simulate(
       potOneOffs[i] += amount
       balances[i] += amount
       if (a.pots[i].kind === 'taxable') bases[i] += amount
+      if (a.pots[i].kind === 'pension') {
+        const state = pensionYear.get(potOwner(a, a.pots[i]).id)
+        if (state) state.input += amount
+      }
     }
 
     for (const event of a.oneOffEvents) {
@@ -559,11 +673,51 @@ export function simulate(
     const spending = householdRetired ? spendingAtAge(a, anchorAge) : workingCostsAnnual(a)
     // Paying into a savings pot is a call on income exactly like spending it:
     // the money is no longer available to live on. Leaving it out let the plan
-    // fund its own saving out of nothing. Pension contributions are already
-    // deducted before take-home pay, so only pot contributions are added here.
-    const potContributionsTotal = potContributions.reduce((s, c) => s + c, 0)
+    // fund its own saving out of nothing. Only what the household pays counts:
+    // a LISA bonus or SIPP relief is added by the government, not bought.
+    // Workplace pension contributions are already deducted before take-home
+    // pay, so only pot payments are added here.
+    const potContributionsTotal = potPayments.reduce((s, c) => s + c, 0)
     const outgoings = spending + mortgagePayment + potContributionsTotal
-    const guaranteedIncome = salaryTotal + statePensionTotal + dbIncomeTotal
+
+    /*
+     * Pension saving against the annual allowance, and relief at source
+     * claimed back above the basic rate. Both are settled on income before any
+     * drawdown — saving and drawing in the same year is rare, and drawdown
+     * after 55 would usually bring the money purchase allowance into play
+     * instead, which is not modelled.
+     */
+    let allowanceChargeTotal = 0
+    let reliefReclaimedTotal = 0
+    const allowanceCharge = new Map<string, number>()
+    for (const py of peopleYears) {
+      const state = pensionYear.get(py.id)
+      if (!state) continue
+      const income = state.taxableSalary + py.statePension + py.dbIncome
+      // Threshold income takes relief-at-source saving off and puts salary
+      // sacrificed back; adjusted income is everything, employer money too.
+      const thresholdIncome = income - state.rasGross + state.sacrificed
+      const adjustedIncome = py.salary + py.statePension + py.dbIncome + state.employerInput
+      const allowance = taperedAnnualAllowance(thresholdIncome, adjustedIncome, a.tax)
+      const outcome = applyAnnualAllowance(
+        state.input,
+        allowance,
+        carryForward.get(py.id) ?? [0, 0, 0],
+      )
+      carryForward.set(py.id, outcome.carryForward)
+      const charge = annualAllowanceCharge(outcome.excess, income, a.tax)
+      const reclaimed = rasHigherRateRelief(income, state.rasGross, a.tax)
+      py.pensionInput = state.input
+      py.annualAllowance = allowance
+      py.annualAllowanceCharge = charge
+      py.pensionReliefReclaimed = reclaimed
+      allowanceCharge.set(py.id, charge)
+      allowanceChargeTotal += charge
+      reliefReclaimedTotal += reclaimed
+    }
+
+    const guaranteedIncome =
+      salaryTotal + statePensionTotal + dbIncomeTotal + reliefReclaimedTotal
 
     // Running taxable total per person, so each further withdrawal is charged
     // at the right band rather than a flat average rate.
@@ -573,9 +727,13 @@ export function simulate(
     let taxTotal = 0
 
     for (const py of peopleYears) {
+      // Salary sits under pension income in the bands, less whatever went
+      // into a pension before tax.
+      const taxableSalary = pensionYear.get(py.id)?.taxableSalary ?? py.salary
       const pensionIncome = py.statePension + py.dbIncome
-      const tax = marginalTax(py.salary, pensionIncome, a.tax)
-      taxBase.set(py.id, py.salary + pensionIncome)
+      const tax =
+        marginalTax(taxableSalary, pensionIncome, a.tax) + (allowanceCharge.get(py.id) ?? 0)
+      taxBase.set(py.id, taxableSalary + pensionIncome)
       personTax.set(py.id, tax)
       taxableDrawn.set(py.id, 0)
       taxTotal += tax
@@ -800,8 +958,8 @@ export function simulate(
     // drawdown that never happened. Contributions funded from a *different*
     // pot are real transfers and survive this.
     let contributionChurn = 0
-    potContributions.forEach((c, i) => {
-      const offset = Math.min(c, potTaken[i])
+    potPayments.forEach((paid, i) => {
+      const offset = Math.min(paid, potTaken[i])
       if (offset <= 0) return
       potContributions[i] -= offset
       potTaken[i] -= offset
@@ -860,6 +1018,8 @@ export function simulate(
       guaranteedIncome,
       taxPaid: taxTotal,
       capitalGainsTax: cgtTotal,
+      annualAllowanceCharge: allowanceChargeTotal,
+      pensionReliefReclaimed: reliefReclaimedTotal,
       realisedGains: [...realisedGains.values()].reduce((s, g) => s + g, 0),
       netIncome: guaranteedIncome + reportedWithdrawal - taxTotal,
       mortgagePayment,
@@ -875,6 +1035,22 @@ export function simulate(
   }
 
   return rows
+}
+
+/** One person's pension tax position as a year is worked out. */
+interface PensionYearState {
+  /** Salary less anything paid into a pension before tax. */
+  taxableSalary: number
+  /** Pay given up for employer contributions, added back for the taper test. */
+  sacrificed: number
+  /** Gross relief-at-source contributions: widen the bands, cut threshold income. */
+  rasGross: number
+  /** Personal contributions that can still attract relief this year. */
+  reliefRoom: number
+  /** Saving counted against the annual allowance. */
+  input: number
+  /** The employer's part of `input`, which adjusted income adds. */
+  employerInput: number
 }
 
 export interface RetirementSearchResult {

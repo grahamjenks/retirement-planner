@@ -3,7 +3,8 @@ import { useState, type ReactNode } from 'react'
 import { realRate, takeHomeEstimateFor } from '../lib/projection'
 import { dbSchemePresets, makeNuvosPartner } from '../lib/storage'
 import type { DbScheme, Person } from '../lib/types'
-import type { TaxSettings } from '../lib/tax'
+import type { ReliefMethod, TaxSettings } from '../lib/tax'
+import { alphaMemberContributionPct } from '../lib/pensionTax'
 import { NumberField } from './NumberField'
 import { SliderField } from './SliderField'
 
@@ -213,11 +214,12 @@ function PersonCard({
               <> · income tax is switched off, so none is deducted</>
             )}
             .
-            {isDb && (
+            {person.pensionReliefMethod === 'reliefAtSource' && estimate.pensionContribution > 0 && (
               <>
                 {' '}
-                Contributions to a salary-based scheme aren't modelled, so this is on the
-                generous side — enter your payslip figure to be exact.
+                The pension costs {formatCurrency(estimate.pensionContribution)} and{' '}
+                {formatCurrency(estimate.pensionContributionGross)} lands; any higher-rate relief
+                comes back through self assessment and is added separately.
               </>
             )}
           </div>
@@ -290,6 +292,23 @@ function PersonCard({
           <AddSchemeButton
             onAdd={(scheme) => onChange({ dbSchemes: [...person.dbSchemes, scheme] })}
           />
+
+          <NumberField
+            label="Member contribution"
+            value={person.dbMemberContributionPct}
+            onChange={(v) => onChange({ dbMemberContributionPct: v })}
+            suffix="%"
+            step={0.05}
+            max={100}
+            hint={`Comes out of pay while a scheme is building up. alpha charges ${alphaMemberContributionPct(
+              person.currentAnnualIncome,
+            )}% on ${formatCurrency(person.currentAnnualIncome)} in 2026/27.`}
+          />
+          <ReliefMethodPicker
+            value={person.pensionReliefMethod}
+            onChange={(v) => onChange({ pensionReliefMethod: v })}
+          />
+          <UnusedAllowanceField person={person} onChange={onChange} />
         </div>
       ) : (
         <div className="mt-3 space-y-3">
@@ -329,6 +348,10 @@ function PersonCard({
             </strong>{' '}
             a year, rising with salary.
           </p>
+          <ReliefMethodPicker
+            value={person.pensionReliefMethod}
+            onChange={(v) => onChange({ pensionReliefMethod: v })}
+          />
           <SliderField
             label="Expected growth"
             value={person.pensionGrowthRate}
@@ -346,6 +369,7 @@ function PersonCard({
             max={80}
             hint="Currently 55 in the UK, rising to 57 in 2028."
           />
+          <UnusedAllowanceField person={person} onChange={onChange} />
         </div>
       )}
 
@@ -370,6 +394,78 @@ function PersonCard({
       </>
       )}
     </div>
+  )
+}
+
+const RELIEF_METHODS: { value: ReliefMethod; label: string; hint: string }[] = [
+  {
+    value: 'netPay',
+    label: 'Net pay',
+    hint: 'Taken before income tax, so relief is immediate. NI is still due on it. Usual for public sector schemes.',
+  },
+  {
+    value: 'salarySacrifice',
+    label: 'Salary sacrifice',
+    hint: 'Pay is cut and the employer pays it in, so no income tax or NI is due on it.',
+  },
+  {
+    value: 'reliefAtSource',
+    label: 'Relief at source',
+    hint: 'Paid from taxed pay: you pay 80% and the provider adds 20%. Higher-rate relief is claimed back through self assessment.',
+  },
+]
+
+function ReliefMethodPicker({
+  value,
+  onChange,
+}: {
+  value: ReliefMethod
+  onChange: (v: ReliefMethod) => void
+}) {
+  const current = RELIEF_METHODS.find((m) => m.value === value) ?? RELIEF_METHODS[0]
+  return (
+    <div>
+      <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
+        How your contribution is taken
+      </span>
+      <div className="mt-1.5 flex overflow-hidden rounded-lg border border-slate-300 dark:border-slate-600">
+        {RELIEF_METHODS.map((m) => (
+          <button
+            key={m.value}
+            type="button"
+            onClick={() => onChange(m.value)}
+            aria-pressed={value === m.value}
+            className={`flex-1 px-2 py-1.5 text-xs font-medium ${
+              value === m.value
+                ? 'bg-ink-600 text-white'
+                : 'bg-white text-slate-600 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{current.hint}</p>
+    </div>
+  )
+}
+
+function UnusedAllowanceField({
+  person,
+  onChange,
+}: {
+  person: Person
+  onChange: (patch: Partial<Person>) => void
+}) {
+  return (
+    <NumberField
+      label="Unused annual allowance"
+      value={person.unusedAnnualAllowance}
+      onChange={(v) => onChange({ unusedAnnualAllowance: Math.max(0, v) })}
+      prefix="£"
+      step={1000}
+      hint="Left over from the last three tax years, if you know it. Only matters for a year that pays in more than the allowance."
+    />
   )
 }
 

@@ -134,6 +134,20 @@ export interface Person {
 
   pensionType: PensionType
 
+  /**
+   * How the workplace scheme takes this person's own contributions — the DC
+   * `employeePensionPct` or the DB `dbMemberContributionPct`. It decides
+   * whether they come off before tax, before tax and NI, or after both with
+   * relief added by the provider.
+   */
+  pensionReliefMethod: ReliefMethod
+  /**
+   * Annual allowance left unused in the three tax years before the plan
+   * starts, which a large year can still use. Treated as expiring after the
+   * plan's third year.
+   */
+  unusedAnnualAllowance: number
+
   // --- Defined contribution ---
   currentPensionPot: number
   employeePensionPct: number
@@ -143,6 +157,12 @@ export interface Person {
 
   // --- Defined benefit (career average, e.g. Nuvos and alpha) ---
   dbSchemes: DbScheme[]
+  /**
+   * Share of salary the member pays towards a salary-based scheme while it is
+   * building up (alpha: 4.6% to 8.05% by salary). It buys nothing extra — the
+   * pension is set by the accrual rate — but it comes out of pay.
+   */
+  dbMemberContributionPct: number
 }
 
 /**
@@ -228,7 +248,7 @@ export interface SpendingBand {
   amount: number
 }
 
-import type { TaxSettings } from './tax'
+import type { ReliefMethod, TaxSettings } from './tax'
 
 export interface Assumptions {
   /** Everyone in the household. The first person anchors the age axis. */
@@ -289,6 +309,21 @@ export interface PersonYear {
   taxPaid: number
   /** Gross DC withdrawal that was taxable (the non tax-free share). */
   taxablePensionWithdrawal: number
+  /**
+   * Pension saving counted against the annual allowance this year: money
+   * landing in DC pots and SIPPs (relief and employer money included), and
+   * 16 times any new DB pension.
+   */
+  pensionInput: number
+  /** This year's annual allowance after any taper. */
+  annualAllowance: number
+  /** Charged on saving above the allowance and carry forward; inside `taxPaid`. */
+  annualAllowanceCharge: number
+  /**
+   * Higher-rate relief on relief-at-source contributions, claimed back
+   * through self assessment. Counted as income: it is not on the payslip.
+   */
+  pensionReliefReclaimed: number
 }
 
 export interface YearRow {
@@ -339,12 +374,19 @@ export interface YearRow {
   grossSalaryTotal: number
   statePensionTotal: number
   dbIncomeTotal: number
-  /** Salary + state pensions + DB pensions, before any drawdown. */
+  /**
+   * Salary + state pensions + DB pensions + pension relief claimed back,
+   * before any drawdown.
+   */
   guaranteedIncome: number
   /** All tax across the household this year — income tax and CGT together. */
   taxPaid: number
   /** The capital gains tax share of `taxPaid`, from selling taxable pots. */
   capitalGainsTax: number
+  /** The annual allowance charge share of `taxPaid`. */
+  annualAllowanceCharge: number
+  /** Relief-at-source relief claimed back above the basic rate; in `guaranteedIncome`. */
+  pensionReliefReclaimed: number
   /** Gains realised this year by selling out of taxable pots. */
   realisedGains: number
   /** Gross income less tax — what's actually available to spend. */
@@ -353,10 +395,13 @@ export interface YearRow {
   mortgagePayment: number
   mortgageActive: boolean
   /**
-   * Paid into savings pots this year. Money moved into a pot has left the
-   * spendable budget, so it is part of `outgoings` rather than a separate
-   * total. Pension contributions are not included: they come out before
-   * take-home pay, so they never reach the budget in the first place.
+   * Paid into savings pots this year, out of the household's own money. Money
+   * moved into a pot has left the spendable budget, so it is part of
+   * `outgoings` rather than a separate total. A LISA bonus or a SIPP's tax
+   * relief lands in the pot without being paid for, so it is not counted here
+   * (`potContributions` has what landed). Workplace pension contributions are
+   * not included either: they come out before take-home pay, so they never
+   * reach the budget in the first place.
    */
   potContributionsTotal: number
   outgoings: number

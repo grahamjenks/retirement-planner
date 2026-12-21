@@ -203,7 +203,8 @@ export function IncomeTable({ assumptions: a, rows, title, badge }: IncomeTableP
                   </td>
                   {!detailed && (
                     <>
-                      <Money fmt={fmt} value={row.salaryTotal} />
+                      {/* Relief claimed back through self assessment belongs with the pay it relieved. */}
+                      <Money fmt={fmt} value={row.salaryTotal + row.pensionReliefReclaimed} />
                       <Money fmt={fmt} value={row.dbIncomeTotal + row.statePensionTotal} />
                       <Money fmt={fmt} value={row.withdrawal} groupStart />
                     </>
@@ -213,7 +214,11 @@ export function IncomeTable({ assumptions: a, rows, title, badge }: IncomeTableP
                     const py = row.people.find((x) => x.id === p.id)
                     return (
                       <Fragment key={`cell-${p.id}`}>
-                        <Money fmt={fmt} value={py?.takeHome ?? 0} groupStart={pi > 0} />
+                        <Money
+                          fmt={fmt}
+                          value={(py?.takeHome ?? 0) + (py?.pensionReliefReclaimed ?? 0)}
+                          groupStart={pi > 0}
+                        />
                         {p.pensionType === 'db' ? (
                           p.dbSchemes.map((scheme) => {
                             const sy = py?.dbSchemes.find((x) => x.id === scheme.id)

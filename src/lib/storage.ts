@@ -1,4 +1,5 @@
-import { defaultTaxSettings, type TaxSettings } from './tax'
+import { defaultTaxSettings, type ReliefMethod, type TaxSettings } from './tax'
+import { alphaMemberContributionPct } from './pensionTax'
 import { pensionSourceId } from './types'
 import type {
   Assumptions,
@@ -82,12 +83,15 @@ export function makePerson(overrides: Partial<Person> = {}): Person {
     statePensionAge: 67,
     statePensionAnnual: 11500,
     pensionType: 'dc',
+    pensionReliefMethod: 'netPay',
+    unusedAnnualAllowance: 0,
     currentPensionPot: 0,
     employeePensionPct: 5,
     employerPensionPct: 5,
     pensionGrowthRate: 5,
     pensionAccessAge: 57,
     dbSchemes: [],
+    dbMemberContributionPct: alphaMemberContributionPct(45000),
     ...overrides,
   }
 }
@@ -332,6 +336,13 @@ function coercePerson(raw: unknown, index: number): Person {
     statePensionAge: age(p.statePensionAge, base.statePensionAge),
     statePensionAnnual: num(p.statePensionAnnual, base.statePensionAnnual),
     pensionType: (p.pensionType === 'db' ? 'db' : 'dc') as PensionType,
+    pensionReliefMethod: RELIEF_METHODS.includes(p.pensionReliefMethod as ReliefMethod)
+      ? (p.pensionReliefMethod as ReliefMethod)
+      : base.pensionReliefMethod,
+    unusedAnnualAllowance: Math.max(
+      0,
+      num(p.unusedAnnualAllowance, base.unusedAnnualAllowance),
+    ),
     currentPensionPot: num(p.currentPensionPot, base.currentPensionPot),
     employeePensionPct: rate(p.employeePensionPct, base.employeePensionPct),
     employerPensionPct: rate(p.employerPensionPct, base.employerPensionPct),
@@ -340,8 +351,21 @@ function coercePerson(raw: unknown, index: number): Person {
     dbSchemes: Array.isArray(p.dbSchemes)
       ? p.dbSchemes.slice(0, MAX_DB_SCHEMES).map(coerceScheme)
       : legacySchemeFrom(raw),
+    // Saves from before member contributions were modelled get what alpha
+    // would charge on their salary: the scheme the presets are built around,
+    // and closer to the truth for any public sector scheme than nothing.
+    dbMemberContributionPct: clamp(
+      num(
+        p.dbMemberContributionPct,
+        alphaMemberContributionPct(num(p.currentAnnualIncome, base.currentAnnualIncome)),
+      ),
+      0,
+      100,
+    ),
   }
 }
+
+const RELIEF_METHODS: readonly ReliefMethod[] = ['netPay', 'salarySacrifice', 'reliefAtSource']
 
 /** Folds the old single-scheme fields into a one-element list. */
 function legacySchemeFrom(raw: unknown): DbScheme[] {
@@ -542,6 +566,16 @@ function coerceTax(raw: unknown): TaxSettings {
       t.taxFreeLumpSumAllowance,
       defaultTaxSettings.taxFreeLumpSumAllowance,
     ),
+    annualAllowance: num(t.annualAllowance, defaultTaxSettings.annualAllowance),
+    aaTaperThresholdIncome: num(
+      t.aaTaperThresholdIncome,
+      defaultTaxSettings.aaTaperThresholdIncome,
+    ),
+    aaTaperAdjustedIncome: num(
+      t.aaTaperAdjustedIncome,
+      defaultTaxSettings.aaTaperAdjustedIncome,
+    ),
+    aaMinimumAllowance: num(t.aaMinimumAllowance, defaultTaxSettings.aaMinimumAllowance),
   }
 }
 
