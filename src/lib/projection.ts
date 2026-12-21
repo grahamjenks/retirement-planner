@@ -8,6 +8,7 @@ import {
   taxFreePart,
 } from './tax'
 import type { TakeHomeEstimate, TaxSettings } from './tax'
+import { ownedLabel } from './format'
 import { pensionSourceId, personIdFromSource } from './types'
 import type {
   Assumptions,
@@ -1092,14 +1093,15 @@ export function unlockEvents(a: Assumptions): { t: number; label: string }[] {
     if (t > 0) events.push({ t, label: pot.name })
   })
 
+  const household = a.people.length
   a.people.forEach((person) => {
     if (person.pensionType === 'dc') {
       const t = person.pensionAccessAge - person.currentAge
-      if (t > 0) events.push({ t, label: `${person.name}'s pension` })
+      if (t > 0) events.push({ t, label: ownedLabel('pension', person.name, household) })
     } else {
       person.dbSchemes.forEach((scheme) => {
         const t = schemePensionAge(scheme, person) - person.currentAge
-        if (t > 0) events.push({ t, label: `${person.name}: ${scheme.name}` })
+        if (t > 0) events.push({ t, label: household > 1 ? `${person.name}: ${scheme.name}` : scheme.name })
       })
     }
   })
