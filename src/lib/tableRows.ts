@@ -14,6 +14,8 @@ export function milestoneYears(a: Assumptions, rows: YearRow[]): Set<number> {
   }
   a.people.forEach((p) => {
     set.add(p.retirementAge - p.currentAge)
+    // The first year without them, in a couple: spending and income change.
+    if (a.people.length > 1) set.add(p.lifeExpectancy + 1 - p.currentAge)
     set.add(p.statePensionAge - p.currentAge)
     if (p.pensionType === 'dc') set.add(p.pensionAccessAge - p.currentAge)
     else p.dbSchemes.forEach((s) => set.add(schemePensionAge(s, p) - p.currentAge))
@@ -45,6 +47,10 @@ export function eventNoteFor(a: Assumptions, row: YearRow): string | null {
   a.people.forEach((p) => {
     const age = p.currentAge + row.t
     if (age === p.retirementAge) notes.push(sole ? 'Retires' : `${p.name} retires`)
+    const py = row.people.find((x) => x.id === p.id)
+    if (py && !py.alive && age === p.lifeExpectancy + 1) {
+      notes.push(`${p.name}: life expectancy passed`)
+    }
     if (age === p.statePensionAge) notes.push(ownedLabel('state pension', p.name, a.people.length))
     if (p.pensionType === 'dc' && age === p.pensionAccessAge) {
       notes.push(ownedLabel('pension unlocks', p.name, a.people.length))

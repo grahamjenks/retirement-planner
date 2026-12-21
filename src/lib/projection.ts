@@ -19,6 +19,7 @@ import {
 import type { TakeHomeEstimate, TaxSettings } from './tax'
 import { ownedLabel } from './format'
 import { pensionSourceId, personIdFromSource } from './types'
+import { inheritedPensionTax, survivorSpendingFactor, survivorshipAt } from './survivor'
 import type {
   Assumptions,
   ContributionStep,
@@ -410,8 +411,21 @@ export function simulate(
     a.people.map((p) => [p.id, [0, 0, Math.max(0, p.unusedAnnualAllowance)]]),
   )
 
+  // Who had already died by the previous year, so a death can be noticed in
+  // the year it first takes effect.
+  let deadBefore = new Set<string>()
+
   for (let t = 0; t <= horizon; t++) {
     const anchorAge = a.people[0].currentAge + t
+    const survivorship = survivorshipAt(a, t)
+    const { dead } = survivorship
+    /**
+     * Whose income a pound of this person's pension counts as. Someone who has
+     * died is taxed through their survivor: whatever is drawn from what they
+     * left lands on the survivor's tax bill, and so does any capital gain.
+     */
+    const taxpayerFor = (personId: string): string =>
+      survivorship.survivorOf(personId)?.id ?? personId
     /*
      * Mortgages run down in a straight line to zero at the end of their term.
      * A real repayment mortgage is interest-heavy early, so this understates
@@ -437,6 +451,28 @@ export function simulate(
       return effectiveAccessAge(pot, retirementAges.get(owner.id) ?? owner.retirementAge)
     })
     const potOwnerAges = a.pots.map((pot) => potOwner(a, pot).currentAge + t)
+    // A pot whose owner has died passes to the survivor, who can reach it
+    // straight away: a Lifetime ISA carries no withdrawal charge on death, and
+    // an inherited pension can be drawn at any age.
+    const potOpen = a.pots.map(
+      (pot, i) => dead.has(potOwner(a, pot).id) || potOwnerAges[i] >= accessAges[i],
+    )
+    const pensionOpen = (person: Person): boolean =>
+      dead.has(person.id) || person.currentAge + t >= person.pensionAccessAge
+
+    /*
+     * A taxable pot inherited on a death is rebased to what it is worth on the
+     * day: there is no capital gains tax on death, and the survivor takes the
+     * holdings at market value. Without this the survivor would be taxed on a
+     * gain the estate never had to pay.
+     */
+    a.pots.forEach((pot, i) => {
+      const ownerId = potOwner(a, pot).id
+      if (pot.kind === 'taxable' && dead.has(ownerId) && !deadBefore.has(ownerId)) {
+        bases[i] = balances[i]
+      }
+    })
+    deadBefore = dead
 
     // --- Income and contributions for each person ---
     const peopleYears: PersonYear[] = []
@@ -449,8 +485,11 @@ export function simulate(
 
     for (const person of a.people) {
       const age = person.currentAge + t
+      const alive = !dead.has(person.id)
       const retireAt = retirementAges.get(person.id) ?? person.retirementAge
-      const retired = age >= retireAt
+      // Someone who has died is no longer working, so they cannot hold the
+      // household back from retirement spending.
+      const retired = !alive || age >= retireAt
       if (!retired) householdRetired = false
 
       const realSalaryGrowth = realRate(person.salaryGrowthRate, a.inflationRate)
@@ -485,7 +524,7 @@ export function simulate(
       pensionYear.set(person.id, state)
 
       const statePension =
-        age >= person.statePensionAge ? Math.max(0, person.statePensionAnnual) : 0
+        alive && age >= person.statePensionAge ? Math.max(0, person.statePensionAnnual) : 0
       statePensionTotal += statePension
 
       // Defined contribution: grow the pot and add contributions.
@@ -518,11 +557,14 @@ export function simulate(
           }
           const accrued = dbAccrued.get(key) ?? 0
           let income = 0
-          if (age >= schemePensionAge(scheme, person)) {
+          // A pension in payment stops at death; what the partner gets instead
+          // is added to their own record below. A lump sum not yet paid out
+          // is not paid at all — death grants are outside the model.
+          if (alive && age >= schemePensionAge(scheme, person)) {
             income = accrued
             if (!lumpSumPaid.has(key) && scheme.lumpSum > 0) {
               lumpSumPaid.add(key)
-              const target = balances.findIndex((_b, i) => potOwnerAges[i] >= accessAges[i])
+              const target = balances.findIndex((_b, i) => potOpen[i])
               if (target >= 0) {
                 balances[target] += scheme.lumpSum
                 if (a.pots[target].kind === 'taxable') bases[target] += scheme.lumpSum
@@ -545,6 +587,7 @@ export function simulate(
         id: person.id,
         name: person.name,
         age,
+        alive,
         retired,
         salary,
         takeHome,
@@ -553,7 +596,9 @@ export function simulate(
         pensionWithdrawal: 0,
         dbSchemes: schemeYears,
         dbIncome,
+        survivorPension: 0,
         statePension,
+        inheritedStatePension: 0,
         taxPaid: 0,
         taxablePensionWithdrawal: 0,
         pensionInput: 0,
@@ -563,27 +608,63 @@ export function simulate(
       })
     }
 
+    /*
+     * --- Survivors' pensions ---
+     * Each salary-based scheme pays its survivor's share of what the member
+     * had built up, from the year after the death for the rest of the
+     * survivor's life — whether or not the member had started drawing it,
+     * which is how Nuvos and alpha treat a preserved pension. Any inherited
+     * state pension waits for the survivor's own State Pension Age.
+     */
+    for (const person of a.people) {
+      const survivor = survivorship.survivorOf(person.id)
+      if (!survivor) continue
+      const py = peopleYears.find((x) => x.id === survivor.id)
+      if (!py) continue
+      if (person.pensionType === 'db') {
+        const pension = person.dbSchemes.reduce(
+          (sum, scheme) =>
+            sum +
+            (dbAccrued.get(`${person.id}:${scheme.id}`) ?? 0) *
+              (Math.min(100, Math.max(0, scheme.survivorPensionPct)) / 100),
+          0,
+        )
+        py.survivorPension += pension
+        py.dbIncome += pension
+        dbIncomeTotal += pension
+      }
+      if (py.age >= survivor.statePensionAge) {
+        const inherited = Math.max(0, person.statePensionInherited)
+        py.inheritedStatePension += inherited
+        py.statePension += inherited
+        statePensionTotal += inherited
+      }
+    }
+
     // --- Pot contributions ---
     // What the household pays in, and what lands once any bonus or relief is
     // added. Only the first leaves the budget.
     const potPayments = a.pots.map((pot, i) => {
       const owner = potOwner(a, pot)
       const retireAt = retirementAges.get(owner.id) ?? owner.retirementAge
-      return potPaymentAt(pot, potOwnerAges[i], potOwnerAges[i] >= retireAt, retireAt)
+      const stopped = dead.has(owner.id) || potOwnerAges[i] >= retireAt
+      return potPaymentAt(pot, potOwnerAges[i], stopped, retireAt)
     })
     const potContributions = a.pots.map((pot, i) => {
       const owner = potOwner(a, pot)
       const retireAt = retirementAges.get(owner.id) ?? owner.retirementAge
+      // Contributions stop at retirement, and at death.
+      const stopped = dead.has(owner.id) || potOwnerAges[i] >= retireAt
       const state = pensionYear.get(owner.id)
       if (pot.kind !== 'pension' || !state) {
-        return potContributionAt(pot, potOwnerAges[i], potOwnerAges[i] >= retireAt, retireAt)
+        return potContributionAt(pot, potOwnerAges[i], stopped, retireAt)
       }
       // A SIPP is relief at source: what is relieved is grossed up, uses up
       // the owner's relief limit, and widens their basic-rate band.
       const landed = potContributionAt(
         pot,
         potOwnerAges[i],
-        potOwnerAges[i] >= retireAt,
+        stopped,
         retireAt,
         state.reliefRoom,
       )
@@ -638,7 +719,7 @@ export function simulate(
       const gain = gainOnDisposal(take, balances[i], bases[i])
       bases[i] -= bases[i] * (take / balances[i])
       balances[i] -= take
-      const ownerId = potOwner(a, pot).id
+      const ownerId = taxpayerFor(potOwner(a, pot).id)
       realisedGains.set(ownerId, (realisedGains.get(ownerId) ?? 0) + gain)
       return gain
     }
@@ -722,7 +803,9 @@ export function simulate(
     // --- Spending, tax, and the gap to fill ---
     // Salaries are entered as take-home, so only pension income is taxed here.
     // ISA and savings withdrawals are returns of capital and stay untaxed.
-    const spending = householdRetired ? spendingAtAge(a, anchorAge) : workingCostsAnnual(a)
+    const spending =
+      (householdRetired ? spendingAtAge(a, anchorAge) : workingCostsAnnual(a)) *
+      survivorSpendingFactor(a, survivorship)
     // Paying into a savings pot is a call on income exactly like spending it:
     // the money is no longer available to live on. Leaving it out let the plan
     // fund its own saving out of nothing. Only what the household pays counts:
@@ -830,26 +913,71 @@ export function simulate(
     let shortfall = 0
     let blockedByLock = false
 
+    /**
+     * Pension tax for a pension that belonged to `ownerId`: whose bands it
+     * fills, and how much of it may come out tax-free.
+     *
+     * A living owner draws on their own bands with their own lifetime
+     * tax-free allowance. A pension left by someone who has died is the
+     * survivor's to draw: entirely tax-free if the death came before 75, and
+     * otherwise taxed in full as the survivor's income with no tax-free
+     * share, because that allowance belonged to the person who died.
+     */
+    const pensionTaxFor = (
+      ownerId: string,
+    ): { taxpayer: string; freeRemaining: number; taxFree: boolean } => {
+      const owner = findPerson(a, ownerId)
+      if (owner && dead.has(ownerId)) {
+        return {
+          taxpayer: taxpayerFor(ownerId),
+          freeRemaining: 0,
+          taxFree: inheritedPensionTax(owner) === 'tax-free',
+        }
+      }
+      return {
+        taxpayer: ownerId,
+        freeRemaining: Math.max(
+          0,
+          a.tax.taxFreeLumpSumAllowance - (taxFreeUsed.get(ownerId) ?? 0),
+        ),
+        taxFree: false,
+      }
+    }
+
+    /** The gross to take from `ownerId`'s pension for `net` to reach the household. */
+    const pensionGrossFor = (ownerId: string, net: number): number => {
+      const rule = pensionTaxFor(ownerId)
+      if (rule.taxFree) return Math.max(0, net)
+      return grossUpPension(net, taxBase.get(rule.taxpayer) ?? 0, a.tax, rule.freeRemaining)
+    }
+
+    /**
+     * Settles the income tax on `gross` taken from a pension that belonged to
+     * `ownerId`, against whoever is liable for it, and returns the tax.
+     */
+    const taxPensionDraw = (ownerId: string, gross: number): number => {
+      const rule = pensionTaxFor(ownerId)
+      if (rule.taxFree) return 0
+      const free = taxFreePart(gross, a.tax, rule.freeRemaining)
+      const taxable = gross - free
+      if (free > 0) taxFreeUsed.set(ownerId, (taxFreeUsed.get(ownerId) ?? 0) + free)
+      const base = taxBase.get(rule.taxpayer) ?? 0
+      const extraTax = marginalTax(base, taxable, a.tax)
+      taxableDrawn.set(rule.taxpayer, (taxableDrawn.get(rule.taxpayer) ?? 0) + taxable)
+      taxBase.set(rule.taxpayer, base + taxable)
+      personTax.set(rule.taxpayer, (personTax.get(rule.taxpayer) ?? 0) + extraTax)
+      taxTotal += extraTax
+      return extraTax
+    }
+
     /** Draws gross from a DC pot, returning the spendable amount after tax. */
     const drawPension = (personId: string, grossWanted: number): number => {
       const available = pensionPots.get(personId) ?? 0
       const gross = Math.min(available, grossWanted)
       if (gross <= 0) return 0
-      const base = taxBase.get(personId) ?? 0
-      const freeRemaining = Math.max(
-        0,
-        a.tax.taxFreeLumpSumAllowance - (taxFreeUsed.get(personId) ?? 0),
-      )
-      const free = taxFreePart(gross, a.tax, freeRemaining)
-      const taxable = gross - free
-      taxFreeUsed.set(personId, (taxFreeUsed.get(personId) ?? 0) + free)
-      const extraTax = marginalTax(base, taxable, a.tax)
+      const extraTax = taxPensionDraw(personId, gross)
       pensionPots.set(personId, available - gross)
       pensionTaken.set(personId, (pensionTaken.get(personId) ?? 0) + gross)
-      taxableDrawn.set(personId, (taxableDrawn.get(personId) ?? 0) + taxable)
-      taxBase.set(personId, base + taxable)
-      personTax.set(personId, (personTax.get(personId) ?? 0) + extraTax)
-      taxTotal += extraTax
       withdrawal += gross
       const net = gross - extraTax
       netDelivered += net
@@ -873,7 +1001,7 @@ export function simulate(
       const pot = a.pots[i]
 
       if (pot.kind !== 'pension') {
-        const ownerId = potOwner(a, pot).id
+        const ownerId = taxpayerFor(potOwner(a, pot).id)
         // An unwrapped pot has to sell more than is wanted, because the gain
         // on what it sells is taxed. An ISA sells exactly what is wanted.
         const gross =
@@ -900,23 +1028,11 @@ export function simulate(
       }
 
       const ownerId = potOwner(a, pot).id
-      const base = taxBase.get(ownerId) ?? 0
-      const freeRemaining = Math.max(
-        0,
-        a.tax.taxFreeLumpSumAllowance - (taxFreeUsed.get(ownerId) ?? 0),
-      )
-      const gross = Math.min(balances[i], grossUpPension(want, base, a.tax, freeRemaining))
+      const gross = Math.min(balances[i], pensionGrossFor(ownerId, want))
       if (gross <= 0) return 0
-      const free = taxFreePart(gross, a.tax, freeRemaining)
-      const taxable = gross - free
-      taxFreeUsed.set(ownerId, (taxFreeUsed.get(ownerId) ?? 0) + free)
-      const extraTax = marginalTax(base, taxable, a.tax)
+      const extraTax = taxPensionDraw(ownerId, gross)
       balances[i] -= gross
       potTaken[i] += gross
-      taxableDrawn.set(ownerId, (taxableDrawn.get(ownerId) ?? 0) + taxable)
-      taxBase.set(ownerId, base + taxable)
-      personTax.set(ownerId, (personTax.get(ownerId) ?? 0) + extraTax)
-      taxTotal += extraTax
       withdrawal += gross
       const net = gross - extraTax
       netDelivered += net
@@ -924,12 +1040,8 @@ export function simulate(
     }
 
     if (netNeed > 0) {
-      const openPots = a.pots
-        .map((_p, i) => (potOwnerAges[i] >= accessAges[i] ? i : -1))
-        .filter((i) => i >= 0)
-      const openPensions = a.people.filter(
-        (p) => p.pensionType === 'dc' && p.currentAge + t >= p.pensionAccessAge,
-      )
+      const openPots = a.pots.map((_p, i) => (potOpen[i] ? i : -1)).filter((i) => i >= 0)
+      const openPensions = a.people.filter((p) => p.pensionType === 'dc' && pensionOpen(p))
 
       if (a.drawdownStrategy === 'priority') {
         let remaining = netNeed
@@ -939,20 +1051,12 @@ export function simulate(
           if (personId) {
             const person = findPerson(a, personId)
             if (!person || person.pensionType !== 'dc') continue
-            if (person.currentAge + t < person.pensionAccessAge) continue
-            const base = taxBase.get(personId) ?? 0
-            const freeLeft = Math.max(
-              0,
-              a.tax.taxFreeLumpSumAllowance - (taxFreeUsed.get(personId) ?? 0),
-            )
-            remaining -= drawPension(
-              personId,
-              grossUpPension(remaining, base, a.tax, freeLeft),
-            )
+            if (!pensionOpen(person)) continue
+            remaining -= drawPension(personId, pensionGrossFor(personId, remaining))
             continue
           }
           const i = potIndexById.get(id)
-          if (i === undefined || potOwnerAges[i] < accessAges[i]) continue
+          if (i === undefined || !potOpen[i]) continue
           remaining -= drawPot(i, remaining)
         }
       } else {
@@ -973,12 +1077,7 @@ export function simulate(
           })
           openPensions.forEach((p, k) => {
             const netWanted = want * (pensionShare[k] / total)
-            const base = taxBase.get(p.id) ?? 0
-            const freeLeft = Math.max(
-              0,
-              a.tax.taxFreeLumpSumAllowance - (taxFreeUsed.get(p.id) ?? 0),
-            )
-            got += drawPension(p.id, grossUpPension(netWanted, base, a.tax, freeLeft))
+            got += drawPension(p.id, pensionGrossFor(p.id, netWanted))
           })
           if (got <= 0.01) break
           remaining -= got
@@ -988,12 +1087,10 @@ export function simulate(
       if (netNeed - netDelivered > 0.01) {
         shortfall = netNeed - netDelivered
         const lockedNow =
-          balances.reduce((sm, b, i) => (potOwnerAges[i] < accessAges[i] ? sm + b : sm), 0) +
+          balances.reduce((sm, b, i) => (potOpen[i] ? sm : sm + b), 0) +
           a.people.reduce(
             (sm, p) =>
-              p.pensionType === 'dc' && p.currentAge + t < p.pensionAccessAge
-                ? sm + (pensionPots.get(p.id) ?? 0)
-                : sm,
+              p.pensionType === 'dc' && !pensionOpen(p) ? sm + (pensionPots.get(p.id) ?? 0) : sm,
             0,
           )
         blockedByLock = lockedNow > 0.01
@@ -1036,11 +1133,11 @@ export function simulate(
     const potsTotal = balances.reduce((s, b) => s + b, 0)
     const pensionsTotal = peopleYears.reduce((s, p) => s + p.pensionPot, 0)
     const lockedBalance =
-      balances.reduce((s, b, i) => (potOwnerAges[i] < accessAges[i] ? s + b : s), 0) +
+      balances.reduce((s, b, i) => (potOpen[i] ? s : s + b), 0) +
       peopleYears.reduce((s, py) => {
         const person = findPerson(a, py.id)
         if (!person || person.pensionType !== 'dc') return s
-        return py.age < person.pensionAccessAge ? s + py.pensionPot : s
+        return pensionOpen(person) ? s : s + py.pensionPot
       }, 0)
 
     rows.push({

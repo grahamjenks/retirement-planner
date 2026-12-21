@@ -205,6 +205,7 @@ describe('salary-based scheme contributions', () => {
         normalPensionAge: 67,
         followsStatePensionAge: false,
         lumpSum: 0,
+        survivorPensionPct: 37.5,
       },
     ],
   }
