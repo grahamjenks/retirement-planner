@@ -67,7 +67,10 @@ export function survivorSpendingFactor(a: Assumptions, s: Survivorship): number 
  *
  * The age that counts is the age at death. This model has a person die in the
  * year after their life expectancy, so someone with a life expectancy of 74
- * died at 74, and one of 75 died at 75.
+ * died at 74, and one of 75 died at 75. It assumes the survivor takes the pot
+ * as drawdown or claims a lump sum within two years of the death, as almost
+ * everyone does. Source:
+ * https://www.gov.uk/tax-on-pension-death-benefits/defined-contribution-personal-or-stakeholder-pensions
  */
 export type InheritedPensionTax = 'tax-free' | 'taxable'
 
@@ -77,11 +80,18 @@ export function inheritedPensionTax(deceased: Person): InheritedPensionTax {
   return deceased.lifeExpectancy < INHERITED_PENSION_TAX_FREE_BEFORE ? 'tax-free' : 'taxable'
 }
 
-/** Default share of a couple's spending one survivor needs: see `survivorSpendingPct`. */
+/**
+ * Default share of a couple's spending one survivor needs: see
+ * `survivorSpendingPct`. The PLSA's 2025 Retirement Living Standards put one
+ * person at £31,700 against a couple's £43,900 (moderate, 72%) and £43,900
+ * against £60,600 (comfortable, 72%), rounded down to 70.
+ * https://retirementlivingstandards.org.uk/news/2025-rls-update
+ */
 export const DEFAULT_SURVIVOR_SPENDING_PCT = 70
 
 /**
  * Adult survivor's pension as a share of the member's: 37.5% in Nuvos and
  * alpha, and the usual figure across the public-sector career-average schemes.
+ * https://www.civilservicepensionscheme.org.uk/knowledge-centre/pension-schemes/nuvos-scheme-guide/benefits-for-your-dependants
  */
 export const DEFAULT_DB_SURVIVOR_PCT = 37.5

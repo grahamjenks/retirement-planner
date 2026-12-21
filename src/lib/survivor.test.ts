@@ -516,3 +516,32 @@ describe('plans saved before survivors were modelled', () => {
     expect(wild.people[0].dbSchemes[0].survivorPensionPct).toBe(100)
   })
 })
+
+describe('a one-person plan', () => {
+  // With nobody to survive them, nothing about death applies, so the new
+  // settings cannot move the projection: an old save with none of them and
+  // the same plan set to extremes come out identical.
+  const single = plan({
+    people: [person({ id: 'ann', lifeExpectancy: 80, statePensionAnnual: 9000 })],
+    pots: [pot({ balance: 200000, ownerId: 'ann' })],
+  })
+  const old = JSON.parse(JSON.stringify(single)) as Record<string, unknown>
+  delete old.survivorSpendingPct
+  ;(old.people as Record<string, unknown>[]).forEach((p) => delete p.statePensionInherited)
+
+  it('projects exactly as before, whatever the survivor settings say', () => {
+    const loaded = coerceAssumptions(old)
+    const extreme = coerceAssumptions({
+      ...old,
+      survivorSpendingPct: 10,
+      people: [{ ...(old.people as Record<string, unknown>[])[0], statePensionInherited: 50000 }],
+    })
+    expect(simulate(extreme)).toEqual(simulate(loaded))
+    expect(simulate(loaded).every((r) => r.people[0].alive)).toBe(true)
+  })
+
+  it('ends at that person’s life expectancy', () => {
+    const rows = simulate(coerceAssumptions(old))
+    expect(rows[rows.length - 1].age).toBe(80)
+  })
+})
