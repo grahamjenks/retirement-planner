@@ -6,7 +6,7 @@ import {
   newId,
   potPresets,
 } from './storage'
-import { potContributionAt, simulate } from './projection'
+import { potContributionAt, simulate, unlockEvents } from './projection'
 import type { Assumptions, SavingsPot } from './types'
 
 const base = defaultAssumptions
@@ -585,5 +585,20 @@ describe('a general investment account added before it was taxable', () => {
       pots: [{ ...base.pots[0], name: 'General investment account', kind: 'pension' }],
     })
     expect(explicit.pots[0].kind).toBe('pension')
+  })
+})
+
+describe('unlockEvents labels', () => {
+  it('leaves the name off when there is only one person', () => {
+    const labels = unlockEvents(base).map((e) => e.label)
+    expect(labels).toContain('Pension')
+    expect(labels.some((l) => l.includes(base.people[0].name))).toBe(false)
+  })
+
+  it('names whose pension it is once there is a partner', () => {
+    const partner = { ...base.people[0], id: 'partner', name: 'Sam' }
+    const labels = unlockEvents({ ...base, people: [base.people[0], partner] }).map((e) => e.label)
+    expect(labels).toContain(`${base.people[0].name}: pension`)
+    expect(labels).toContain('Sam: pension')
   })
 })
